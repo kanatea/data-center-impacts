@@ -259,13 +259,18 @@ def clean_overlays(
     else:
         logger.warning(f"{dc_input.name} not found. Skipping data centers.")
 
-    if land_use_input.exists():
+    # Use 'if land_use_input and Path(land_use_input).exists():' to handle None safely
+    if land_use_input and Path(land_use_input).exists():
         logger.info("Classifying land use...")
         outputs["land_use"] = classify_land_use_file(
             land_use_input, land_use_output, land_use_summary, land_use_col=land_use_col
         )
     else:
-        logger.warning(f"{land_use_input.name} not found. Skipping land use classification.")
+        # Handle the case where land_use_input is None vs where it's a Path that doesn't exist
+        if land_use_input is None:
+            logger.info("Land use processing is disabled for this study area. Skipping.")
+        else:
+            logger.warning(f"{land_use_input.name} not found. Skipping land use classification.")
 
     logger.info("Overlay cleaning complete!")
     return outputs

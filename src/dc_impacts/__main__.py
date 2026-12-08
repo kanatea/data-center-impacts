@@ -155,11 +155,12 @@ def main(
         logger.warning(f"{e} -> land use layer will be skipped.")
         land_use_path = None
 
+    # Determine if we should skip land use processing
+    skip_land_use = False
     if land_use_file == LAND_USE_DEFAULT and area_name != LAND_USE_DEFAULT_AREA:
-        logger.warning(
-            "The default land use file only covers Rockland County. "
-            "Use --land_use_file to provide one for this study area."
-        )
+        logger.info(f"No specific land use file provided for {area_name}. Skipping land use processing.")
+        skip_land_use = True
+
 
     # Context layers (parks, lakes, streams, ...)
     context_path = raw_dir / CONTEXT_DIR
@@ -204,6 +205,7 @@ def main(
             epsg_override=epsg_override,
             dc_search_buffer_m=DC_SEARCH_BUFFER_M,
             overwrite=overwrite,
+            skip_land_use=skip_land_use,
             context_dir=context_path,
             state_names=sorted({c["state"] for c in catchment}),
         )
@@ -236,10 +238,20 @@ def main(
     # 3. OVERLAYS (c): data center + land use attribute cleaning (separate from the SEVI)
     # -----------------------------------------------------------------------
     if not skip_overlays:
+        # If we skipped land use, we pass None to the land use inputs of clean_overlays
+        # This requires clean_overlays to be able to handle None for land_use_input
+        current_lu_input = None if skip_land_use else land_use_transformed
+        current_lu_output = None if skip_land_use else land_use_classified
+        current_lu_summary = None if skip_land_use else land_use_summary
+
         clean_overlays(
-            dc_input=dc_transformed, dc_output=dc_cleaned, dc_summary=dc_summary,
-            land_use_input=land_use_transformed, land_use_output=land_use_classified,
-            land_use_summary=land_use_summary, land_use_col=LAND_USE_COL,
+            dc_input=dc_transformed, 
+            dc_output=dc_cleaned, 
+            dc_summary=dc_summary,
+            land_use_input=current_lu_input, 
+            land_use_output=current_lu_output,
+            land_use_summary=current_lu_summary, 
+            land_use_col=LAND_USE_COL,
         )
     else:
         logger.info("Skipping overlays.")

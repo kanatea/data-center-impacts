@@ -507,6 +507,7 @@ def filter_and_transform(
     epsg_override: Optional[int] = None,
     dc_search_buffer_m: float = 0,
     overwrite: bool = False,
+    skip_land_use: bool = False,
     context_dir: Optional[Path] = None,
     state_names: Optional[List[str]] = None,
 ) -> Dict[str, Path]:
@@ -586,8 +587,13 @@ def filter_and_transform(
             logger.error(f"Failed to process data centers: {e}")
 
     # 5. Land use (optional)
-    if land_use_path is None:
-        logger.warning("No land use file. Skipping.")
+    if land_use_path is None or skip_land_use:
+        if skip_land_use:
+            logger.info("Skipping land use preprocessing as requested.")
+        else:
+            logger.warning("No land use file. Skipping.")
+        # Ensure no stale land use file exists from previous runs
+        outputs["land_use"].unlink(missing_ok=True) 
     else:
         _process_clip_layer(land_use_path, outputs["land_use"], "land use")
 
