@@ -16,17 +16,27 @@ from dc_impacts.a_preprocessing import (
 from dc_impacts.b_sevi import calculate_local_indicators
 from dc_impacts.c_overlays import clean_overlays
 from dc_impacts.d_apply_weights import apply_weights
-from dc_impacts.e_spatial_analysis import calculate_module_correlations, calculate_eji_correlations, run_spatial_analysis
+from dc_impacts.e_spatial_analysis import (
+    calculate_eji_correlations,
+    calculate_module_correlations,
+    run_spatial_analysis,
+)
+from dc_impacts.f_dc_buffers import create_data_center_buffers
+from dc_impacts.g_land_use import (
+    calculate_buffer_land_use,
+    print_buffer_land_use_table,
+    save_buffer_land_use_summary,
+)
 from dc_impacts.visualization import (
+    plot_composite_sevi,
     plot_context_layers,
     plot_data_centers,
     plot_eji_modules,
     plot_land_use_categories,
     plot_land_use_overlay,
     plot_land_use_with_context,
-    plot_composite_sevi,
-    plot_risk_categories,
     plot_lisa_results,
+    plot_risk_categories,
 )
 
 logging.basicConfig(
@@ -51,8 +61,7 @@ CONTEXT_DIR = "context"                        # folder in data/raw/; every vect
 
 # Pipeline settings
 PREVIEW_ROWS = 5             # tracts in the national vs local console preview (0 = off)
-DC_SEARCH_BUFFER_M = 10_000  # keep data centers within this distance of the study area: impacts cross
-                             # county lines. Must be >= the largest impact buffer in f_dc_buffers.py.
+DC_SEARCH_BUFFER_M = 10_000  # Maximum CLI buffer radius; search must reach at least this far.
 
 @app.command()
 def main(
@@ -76,6 +85,16 @@ def main(
         "--land_use_file",
         "-lu",
         help="Land use file or folder inside data/raw/ (or a full path). Folders are searched for .shp/.geojson/.gpkg.",
+    ),
+    buffer_distances_m: List[int] = typer.Option(
+        [90, 150, 300],
+        "--buffer-distance",
+        "-bd",
+        help=(
+            "Impact-buffer radius in metres. Repeat the option for each radius "
+            "(e.g. --bd 90 --bd 150)."
+        ),
+        show_default=True,
     ),
     # Spatial Analysis flags
     contiguity: str = typer.Option("queen", "--contiguity", "-cont", help="Spatial weights: queen, rook, k_nearest"),
@@ -101,6 +120,18 @@ def main(
     skip_spatial: bool = typer.Option(False, "--skip-spatial", "-ssy", hidden=True),
     skip_viz: bool = typer.Option(False, "--skip-viz", "-sv", hidden=True),
 ):
+    if not buffer_distances_m:
+        raise typer.BadParameter("Provide at least one --buffer-distance.")
+    if any(distance <= 0 for distance in buffer_distances_m):
+        raise typer.BadParameter("Buffer distances must be positive integers in metres.")
+    if len(set(buffer_distances_m)) != len(buffer_distances_m):
+        raise typer.BadParameter("Buffer distances must be unique.")
+    if max(buffer_distances_m) > DC_SEARCH_BUFFER_M:
+        raise typer.BadParameter(
+            f"Buffer distances cannot exceed {DC_SEARCH_BUFFER_M:,} m, "
+            "the configured data-center search distance."
+        )
+
     # Loading configuration and project paths
     project_root = Path(__file__).resolve().parents[2]
     raw_dir = project_root / "data/raw"
@@ -188,6 +219,8 @@ def main(
     dc_summary = overlays_dir / f"data_center_summary_{area_name}.csv"
     land_use_classified = overlays_dir / f"land_use_classified_{area_name}.geojson"
     land_use_summary = overlays_dir / f"land_use_summary_{area_name}.csv"
+    impact_buffers = overlays_dir / f"impact_buffers_{area_name}.geojson"
+    buffer_land_use_summary = overlays_dir / f"buffer_land_use_summary_{area_name}.csv"
 
     # -----------------------------------------------------------------------
     # 1. PREPROCESSING (a): filter EJI tracts -> choose projection -> boundary
@@ -324,8 +357,40 @@ def main(
         logger.info("Skipping spatial analysis.")
 
 
-    # 6. DC IMPACT BUFFERS  (f_dc_buffers.py)
-    # 7. BUFFER LAND USE %  (g_buffer_land_use.py)
+    # -----------------------------------------------------------------------
+    # 6. IMPACT BUFFERS (f_dc_buffers.py) + LAND USE SHARES (g_land_use.py)
+    # -----------------------------------------------------------------------
+    if not dc_cleaned.exists():
+        logger.warning(f"{dc_cleaned.name} not found. Skipping impact buffers.")
+    elif not boundary_path.exists():
+        logger.warning(f"{boundary_path.name} not found. Skipping impact buffers.")
+    else:
+        logger.info(
+            "Creating data-center impact buffers (%s m)...",
+            ", ".join(str(distance) for distance in buffer_distances_m),
+        )
+        create_data_center_buffers(
+            dc_cleaned,
+            impact_buffers,
+            distances_m=buffer_distances_m,
+        )
+        if skip_land_use:
+            logger.info(
+                "Skipping buffer land-use analysis because no land-use layer was selected."
+            )
+        elif not land_use_classified.exists():
+            logger.warning(
+                f"{land_use_classified.name} not found. "
+                "Skipping buffer land-use analysis."
+            )
+        else:
+            summary = calculate_buffer_land_use(
+                buffers=gpd.read_file(impact_buffers),
+                land_use=gpd.read_file(land_use_classified),
+                boundary=gpd.read_file(boundary_path),
+            )
+            save_buffer_land_use_summary(summary, buffer_land_use_summary)
+            print_buffer_land_use_table(summary)
 
 
 
@@ -360,7 +425,10 @@ def main(
                 plot_data_centers(
                     tracts=gdf_local, boundary=boundary, data_centers=gpd.read_file(dc_cleaned),
                     search_buffer_m=DC_SEARCH_BUFFER_M,
-                    title=f"Data centers in and near {area_label}",
+                    impact_buffers=(
+                        gpd.read_file(impact_buffers) if impact_buffers.exists() else None
+                    ),
+                    title=f"Data centers and impact buffers in and near {area_label}",
                     output_path=dc_viz_dir / f"data_centers_{area_name}.png",
                 )
             else:
@@ -414,6 +482,17 @@ def main(
                         title=f"Land use categories with parks and water features: {area_label}",
                         output_path=land_use_viz_dir / f"land_use_context_{area_name}.png",
                     )
+                if impact_buffers.exists() and dc_cleaned.exists():
+                    plot_land_use_with_context(
+                        land_use=lu_classified,
+                        boundary=boundary,
+                        context_layers=context_layers,
+                        tracts=gdf_local,
+                        data_centers=gpd.read_file(dc_cleaned),
+                        impact_buffers=gpd.read_file(impact_buffers),
+                        title=f"Data centers and impact buffers with land use and context: {area_label}",
+                        output_path=dc_viz_dir / f"data_centers_land_use_context_{area_name}.png",
+                    )
             else:
                  logger.warning("No classified land use file. Skipping land use category maps.")
             
@@ -426,6 +505,16 @@ def main(
                     title=f"Composite Social-Environmental Vulnerability Index: {area_label}",
                     output_dir=Path(sevi_viz)
                 )
+                if impact_buffers.exists() and dc_cleaned.exists():
+                    plot_composite_sevi(
+                        area_name=area_name,
+                        sevi_dir=sevi_dir,
+                        dc_dir=overlays_dir,
+                        title=f"Composite SEVI with data centers and impact buffers: {area_label}",
+                        output_dir=dc_viz_dir,
+                        impact_buffers=gpd.read_file(impact_buffers),
+                        output_path=dc_viz_dir / f"data_centers_composite_sevi_{area_name}.png",
+                    )
                 plot_risk_categories(
                     area_name=area_name,
                     sevi_dir=sevi_dir,

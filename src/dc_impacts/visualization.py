@@ -62,6 +62,54 @@ def _context_style(name: str, fallback_index: int) -> dict:
     return {"color": plt.cm.tab10(fallback_index % 10), "label": _pretty(name), "order": len(CONTEXT_STYLES)}
 
 
+def _impact_buffer_styles(
+    impact_buffers: gpd.GeoDataFrame | None,
+) -> tuple[list[float], dict[float, tuple[float, float, float, float]]]:
+    if impact_buffers is None or impact_buffers.empty:
+        return [], {}
+    if "buffer_m" not in impact_buffers.columns:
+        raise ValueError("Impact-buffer layer must contain a 'buffer_m' column.")
+
+    distances = sorted(impact_buffers["buffer_m"].dropna().unique())
+    colors = {
+        distance: plt.cm.viridis(index / max(len(distances) - 1, 1))
+        for index, distance in enumerate(distances)
+    }
+    return distances, colors
+
+
+def _plot_impact_buffers(
+    ax,
+    impact_buffers: gpd.GeoDataFrame,
+    distances: list[float],
+    colors: dict[float, tuple[float, float, float, float]],
+    zorder: int = 2,
+) -> list[Patch]:
+    handles = []
+    for distance in reversed(distances):
+        layer = impact_buffers[impact_buffers["buffer_m"] == distance]
+        if layer.empty:
+            continue
+        color = colors[distance]
+        fill = (*color[:3], 0.08)
+        layer.plot(
+            ax=ax,
+            facecolor=fill,
+            edgecolor=color,
+            linewidth=1.5,
+            zorder=zorder,
+        )
+        handles.append(
+            Patch(
+                facecolor=fill,
+                edgecolor=color,
+                linewidth=1.5,
+                label=f"{distance:g} m impact buffer",
+            )
+        )
+    return handles
+
+
 # ---------------------------------------------------------------------------
 # EJI modules
 # ---------------------------------------------------------------------------
@@ -271,6 +319,8 @@ def plot_land_use_with_context(
     context_alpha: float = 0.9,
     title: Optional[str] = None,
     output_path: Optional[Path] = None,
+    data_centers: gpd.GeoDataFrame | None = None,
+    impact_buffers: gpd.GeoDataFrame | None = None,
 ):
     """
     Grouped land use categories with all context layers drawn as filled polygons on top.
@@ -282,13 +332,40 @@ def plot_land_use_with_context(
         logger.error(f"'{class_col}' not found. Run the land use classification first.")
         return
 
+    if impact_buffers is not None and not impact_buffers.empty:
+        if impact_buffers.crs is None or boundary.crs is None:
+            raise ValueError("Impact buffers and study-area boundary must have a CRS.")
+        if impact_buffers.crs != boundary.crs:
+            impact_buffers = impact_buffers.to_crs(boundary.crs)
+    if data_centers is not None:
+        if data_centers.crs is None or boundary.crs is None:
+            raise ValueError("Data centers and study-area boundary must have a CRS.")
+        if data_centers.crs != boundary.crs:
+            data_centers = data_centers.to_crs(boundary.crs)
+    distances, buffer_colors = _impact_buffer_styles(impact_buffers)
+    zoom_centers = data_centers.iloc[0:0] if data_centers is not None else None
+    if distances and data_centers is not None and not data_centers.empty:
+        if "dc_id" not in data_centers.columns or "dc_id" not in impact_buffers.columns:
+            raise ValueError("Data centers and impact buffers must contain a 'dc_id' column.")
+        zoom_centers = data_centers[data_centers["dc_id"].isin(impact_buffers["dc_id"])]
+    panel_rows = (len(zoom_centers) + 1) // 2 if zoom_centers is not None else 0
+
     areas = land_use.geometry.area
     total_area = areas.sum()
     in_data = set(land_use[class_col])
     if categories is None:
         categories = [c for c in colors if c in in_data] + sorted(in_data - set(colors))
 
-    fig, ax = plt.subplots(figsize=(12, 13))
+    if panel_rows:
+        figure_height = 13 + 3 * panel_rows
+        fig = plt.figure(figsize=(15, figure_height))
+        panel_top = (0.45 + panel_rows * 2.5 + (panel_rows - 1) * 0.25) / figure_height
+        map_bottom = panel_top + 0.06
+        ax = fig.add_axes([0.055, map_bottom, 0.66, 0.9 - map_bottom])
+    else:
+        fig, ax = plt.subplots(figsize=(15, 13) if distances else (12, 13))
+    if distances and not panel_rows:
+        fig.subplots_adjust(right=0.73)
 
     # --- Land use base ---
     if tracts is not None:
@@ -341,6 +418,47 @@ def plot_land_use_with_context(
     boundary.boundary.plot(ax=ax, color="black", linewidth=1.2)
     ctx_handles.append(Line2D([0], [0], color="black", lw=1.5, label="Catchment boundary"))
 
+    if impact_buffers is not None and distances:
+        ctx_handles.extend(_plot_impact_buffers(ax, impact_buffers, distances, buffer_colors, zorder=4))
+    if data_centers is not None and not data_centers.empty:
+        if "in_study_area" in data_centers.columns:
+            inside_flag = data_centers["in_study_area"].astype(bool)
+            inside, outside = data_centers[inside_flag], data_centers[~inside_flag]
+        else:
+            inside, outside = data_centers, data_centers.iloc[0:0]
+        if not inside.empty:
+            inside.plot(
+                ax=ax,
+                color="#d7301f",
+                markersize=32,
+                edgecolor="black",
+                linewidth=0.5,
+                zorder=5,
+            )
+            ctx_handles.append(
+                Line2D(
+                    [0], [0], marker="o", color="w", markerfacecolor="#d7301f",
+                    markeredgecolor="black", markersize=7,
+                    label=f"Data centers in study area ({len(inside)})",
+                )
+            )
+        if not outside.empty:
+            outside.plot(
+                ax=ax,
+                color="#fdae6b",
+                markersize=28,
+                edgecolor="black",
+                linewidth=0.5,
+                zorder=5,
+            )
+            ctx_handles.append(
+                Line2D(
+                    [0], [0], marker="o", color="w", markerfacecolor="#fdae6b",
+                    markeredgecolor="black", markersize=7,
+                    label=f"Data centers nearby ({len(outside)})",
+                )
+            )
+
     # --- Two legends ---
     lu_legend = ax.legend(handles=lu_handles, loc="upper left", bbox_to_anchor=(1.01, 1),
                           frameon=False, title="Land use (% of parcel area)", fontsize=9)
@@ -350,6 +468,118 @@ def plot_land_use_with_context(
 
     ax.set_title(title or "Land use categories with parks and water features", fontsize=13)
     ax.set_axis_off()
+
+    if panel_rows:
+        panel_bottom = 0.45 / figure_height
+        panel_height = 2.5 / figure_height
+        panel_gap = 0.25 / figure_height
+
+        for index, (_, center) in enumerate(zoom_centers.iterrows()):
+            center_buffers = impact_buffers[impact_buffers["dc_id"] == center["dc_id"]]
+            if center_buffers.empty:
+                continue
+
+            radius = float(center_buffers["buffer_m"].max())
+            half_width = radius * 1.4
+            x, y = center.geometry.x, center.geometry.y
+            minx, maxx = x - half_width, x + half_width
+            miny, maxy = y - half_width, y + half_width
+
+            row, column = divmod(index, 2)
+            left = 0.055 + column * 0.46
+            bottom = panel_bottom + (panel_rows - row - 1) * (panel_height + panel_gap)
+            detail_ax = fig.add_axes([left, bottom, 0.43, panel_height])
+
+            nearby_tracts = tracts.cx[minx:maxx, miny:maxy] if tracts is not None else None
+            if nearby_tracts is not None and not nearby_tracts.empty:
+                nearby_tracts.plot(ax=detail_ax, color="white", edgecolor="none")
+
+            nearby_land_use = land_use.cx[minx:maxx, miny:maxy]
+            nearby_rest = nearby_land_use[~nearby_land_use[class_col].isin(categories)]
+            if not nearby_rest.empty:
+                nearby_rest.plot(ax=detail_ax, color=BACKGROUND_COLOR, linewidth=0)
+            for category in categories:
+                category_layer = nearby_land_use[nearby_land_use[class_col] == category]
+                if not category_layer.empty:
+                    category_layer.plot(
+                        ax=detail_ax,
+                        color=colors.get(category, "#000000"),
+                        linewidth=0,
+                    )
+
+            for name, context_gdf, style in styled:
+                nearby_context = context_gdf.cx[minx:maxx, miny:maxy]
+                if nearby_context.empty:
+                    continue
+                geom_types = set(nearby_context.geom_type)
+                if geom_types <= {"LineString", "MultiLineString"}:
+                    nearby_context.plot(ax=detail_ax, color=style["color"], linewidth=0.6)
+                elif geom_types <= {"Point", "MultiPoint"}:
+                    nearby_context.plot(ax=detail_ax, color=style["color"], markersize=8)
+                else:
+                    nearby_context.plot(
+                        ax=detail_ax,
+                        color=style["color"],
+                        alpha=context_alpha,
+                        edgecolor="none",
+                    )
+
+            if nearby_tracts is not None and not nearby_tracts.empty:
+                nearby_tracts.boundary.plot(ax=detail_ax, color="dimgrey", linewidth=0.3)
+            nearby_boundary = boundary.cx[minx:maxx, miny:maxy]
+            if not nearby_boundary.empty:
+                nearby_boundary.boundary.plot(ax=detail_ax, color="black", linewidth=0.7)
+
+            nearby_buffers = impact_buffers.cx[minx:maxx, miny:maxy]
+            for distance in reversed(distances):
+                buffer_layer = nearby_buffers[nearby_buffers["buffer_m"] == distance]
+                if not buffer_layer.empty:
+                    _plot_impact_buffers(
+                        detail_ax,
+                        buffer_layer,
+                        [distance],
+                        buffer_colors,
+                        zorder=4,
+                    )
+
+            nearby_centers = data_centers.cx[minx:maxx, miny:maxy]
+            if not nearby_centers.empty:
+                if "in_study_area" in nearby_centers.columns:
+                    nearby_inside_flag = nearby_centers["in_study_area"].astype(bool)
+                    nearby_inside = nearby_centers[nearby_inside_flag]
+                    nearby_outside = nearby_centers[~nearby_inside_flag]
+                else:
+                    nearby_inside = nearby_centers
+                    nearby_outside = nearby_centers.iloc[0:0]
+                if not nearby_inside.empty:
+                    nearby_inside.plot(
+                        ax=detail_ax,
+                        color="#d7301f",
+                        markersize=12,
+                        edgecolor="black",
+                        linewidth=0.4,
+                        zorder=5,
+                    )
+                if not nearby_outside.empty:
+                    nearby_outside.plot(
+                        ax=detail_ax,
+                        color="#fdae6b",
+                        markersize=12,
+                        edgecolor="black",
+                        linewidth=0.4,
+                        zorder=5,
+                    )
+
+            name = center.get("facility_name", f"DC {center['dc_id']}")
+            name = str(name) if name else f"DC {center['dc_id']}"
+            if len(name) > 40:
+                name = name[:37] + "..."
+            detail_ax.set_title(name, fontsize=9, pad=2)
+            detail_ax.set_xlim(minx, maxx)
+            detail_ax.set_ylim(miny, maxy)
+            detail_ax.set_aspect("equal")
+            detail_ax.set_axis_off()
+
     _save(fig, output_path)
 
 
@@ -364,12 +594,57 @@ def plot_data_centers(
     search_buffer_m: float = 0,
     title: Optional[str] = None,
     output_path: Optional[Path] = None,
+    impact_buffers: gpd.GeoDataFrame | None = None,
 ):
-    """Preprocessing check: data centers inside the study area vs. within the search buffer."""
-    fig, ax = plt.subplots(figsize=(10, 12))
-    tracts.plot(ax=ax, color="whitesmoke", edgecolor="lightgrey", linewidth=0.3)
-    boundary.boundary.plot(ax=ax, color="black", linewidth=1.2)
+    """Plot data-center points, impact buffers, study boundary, and search buffer."""
+    has_buffers = impact_buffers is not None and not impact_buffers.empty
+    panel_rows = (len(data_centers) + 1) // 2 if has_buffers else 0
+    figure_height = max(12, 2.8 * panel_rows + 6) if has_buffers else 12
+    fig, ax = plt.subplots(figsize=(15, figure_height) if has_buffers else (10, 12))
+    if has_buffers:
+        fig.subplots_adjust(right=0.63)
+
     handles = [Line2D([0], [0], color="black", lw=1.2, label="Study area boundary")]
+    if impact_buffers is not None and not impact_buffers.empty:
+        missing_columns = {"dc_id", "buffer_m"} - set(impact_buffers.columns)
+        if missing_columns:
+            raise ValueError(f"Impact-buffer layer is missing columns: {sorted(missing_columns)}")
+        if impact_buffers.crs is None or boundary.crs is None:
+            raise ValueError("Impact buffers and study-area boundary must have a CRS.")
+        if impact_buffers.crs != boundary.crs:
+            impact_buffers = impact_buffers.to_crs(boundary.crs)
+
+        distances = sorted(impact_buffers["buffer_m"].dropna().unique())
+        colors = {
+            distance: plt.cm.viridis(index / max(len(distances) - 1, 1))
+            for index, distance in enumerate(distances)
+        }
+    else:
+        distances = []
+        colors = {}
+
+    tracts.plot(ax=ax, color="whitesmoke", edgecolor="lightgrey", linewidth=0.3)
+    if distances:
+        for distance in reversed(distances):
+            layer = impact_buffers[impact_buffers["buffer_m"] == distance]
+            color = colors[distance]
+            layer.plot(
+                ax=ax,
+                facecolor=(*color[:3], 0.08),
+                edgecolor=color,
+                linewidth=1.5,
+                zorder=2,
+            )
+            handles.append(
+                Patch(
+                    facecolor=(*color[:3], 0.08),
+                    edgecolor=color,
+                    linewidth=1.5,
+                    label=f"{distance:g} m impact buffer",
+                )
+            )
+
+    boundary.boundary.plot(ax=ax, color="black", linewidth=1.2, zorder=3)
 
     if "in_study_area" in data_centers.columns:
         flag = data_centers["in_study_area"].astype(bool)
@@ -388,7 +663,7 @@ def plot_data_centers(
 
     if search_buffer_m > 0:
         search = boundary.buffer(search_buffer_m)
-        search.boundary.plot(ax=ax, color="grey", linewidth=0.8, linestyle="--")
+        search.boundary.plot(ax=ax, color="grey", linewidth=0.8, linestyle="--", zorder=1)
         handles.append(Line2D([0], [0], color="grey", lw=0.8, ls="--",
                               label=f"Search buffer ({search_buffer_m / 1000:g} km)"))
         minx, miny, maxx, maxy = search.total_bounds
@@ -398,6 +673,101 @@ def plot_data_centers(
     ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False, fontsize=9)
     ax.set_title(title or "Data center locations", fontsize=13)
     ax.set_axis_off()
+
+    if distances:
+        fig.text(0.66, 0.64, "Zoomed view by data center", fontsize=10, weight="bold")
+        panel_top = 0.62
+        panel_bottom = 0.035
+        panel_gap = 0.018
+        panel_height = min(
+            0.28,
+            (panel_top - panel_bottom - panel_gap * (panel_rows - 1)) / panel_rows,
+        )
+
+        for index, (_, center) in enumerate(data_centers.iterrows()):
+            center_buffers = impact_buffers[impact_buffers["dc_id"] == center["dc_id"]]
+            if center_buffers.empty:
+                continue
+
+            radius = float(center_buffers["buffer_m"].max())
+            half_width = radius * 1.4
+            x, y = center.geometry.x, center.geometry.y
+            minx, maxx = x - half_width, x + half_width
+            miny, maxy = y - half_width, y + half_width
+            nearby_tracts = tracts.cx[minx:maxx, miny:maxy]
+            nearby_boundary = boundary.cx[minx:maxx, miny:maxy]
+            nearby_buffers = impact_buffers.cx[minx:maxx, miny:maxy]
+            nearby_centers = data_centers.cx[minx:maxx, miny:maxy]
+
+            column = index % 2
+            row = index // 2
+            left = 0.66 + column * 0.16
+            bottom = panel_top - (row + 1) * panel_height - row * panel_gap
+            detail_ax = fig.add_axes([left, bottom, 0.15, panel_height])
+
+            if not nearby_tracts.empty:
+                nearby_tracts.plot(
+                    ax=detail_ax,
+                    color="whitesmoke",
+                    edgecolor="lightgrey",
+                    linewidth=0.4,
+                )
+            if not nearby_boundary.empty:
+                nearby_boundary.boundary.plot(ax=detail_ax, color="black", linewidth=0.7)
+            for distance in reversed(distances):
+                layer = nearby_buffers[nearby_buffers["buffer_m"] == distance]
+                if not layer.empty:
+                    color = colors[distance]
+                    layer.plot(
+                        ax=detail_ax,
+                        facecolor=(*color[:3], 0.08),
+                        edgecolor=color,
+                        linewidth=1.5,
+                    )
+
+            if not nearby_centers.empty:
+                if "in_study_area" in nearby_centers.columns:
+                    flag = nearby_centers["in_study_area"].astype(bool)
+                    inside_centers = nearby_centers[flag]
+                    outside_centers = nearby_centers[~flag]
+                    if not inside_centers.empty:
+                        inside_centers.plot(
+                            ax=detail_ax,
+                            color="#d7301f",
+                            markersize=12,
+                            edgecolor="black",
+                            linewidth=0.4,
+                            zorder=4,
+                        )
+                    if not outside_centers.empty:
+                        outside_centers.plot(
+                            ax=detail_ax,
+                            color="#fdae6b",
+                            markersize=12,
+                            edgecolor="black",
+                            linewidth=0.4,
+                            zorder=4,
+                        )
+                else:
+                    nearby_centers.plot(
+                        ax=detail_ax,
+                        color="#d7301f",
+                        markersize=12,
+                        edgecolor="black",
+                        linewidth=0.4,
+                        zorder=4,
+                    )
+
+            name = center.get("facility_name", f"DC {center['dc_id']}")
+            name = str(name) if name else f"DC {center['dc_id']}"
+            if len(name) > 30:
+                name = name[:27] + "..."
+            detail_ax.set_title(name, fontsize=8, pad=2)
+            detail_ax.set_xlim(minx, maxx)
+            detail_ax.set_ylim(miny, maxy)
+            detail_ax.set_aspect("equal")
+            detail_ax.set_axis_off()
+
     _save(fig, output_path)
 
 
@@ -410,7 +780,9 @@ def plot_composite_sevi(
     sevi_dir: Path, 
     dc_dir: Path = None,
     title: Optional[str] = None, 
-    output_dir: Path = Path("outputs/maps")
+    output_dir: Path = Path("outputs/maps"),
+    impact_buffers: gpd.GeoDataFrame | None = None,
+    output_path: Path | None = None,
 ):
     """Creates a continuous choropleth map of the Composite SEVI (0-1)."""
     sevi_path = sevi_dir / f"composite_sevi_{area_name}.geojson"
@@ -419,9 +791,18 @@ def plot_composite_sevi(
         return
 
     gdf = gpd.read_file(sevi_path)
-    
+
+    if impact_buffers is not None and not impact_buffers.empty:
+        if impact_buffers.crs is None or gdf.crs is None:
+            raise ValueError("Impact buffers and Composite SEVI layer must have a CRS.")
+        if impact_buffers.crs != gdf.crs:
+            impact_buffers = impact_buffers.to_crs(gdf.crs)
+    distances, buffer_colors = _impact_buffer_styles(impact_buffers)
+
     # 2. Setup Plot
-    fig, ax = plt.subplots(1, 1, figsize=(12, 10))
+    fig, ax = plt.subplots(1, 1, figsize=(15, 10) if distances else (12, 10))
+    if distances:
+        fig.subplots_adjust(right=0.73)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # 3. Plot Choropleth
@@ -434,31 +815,48 @@ def plot_composite_sevi(
         ax=ax, edgecolor="white", linewidth=0.5
     )
 
-    # 4. Overlay Data Centers (If provided)
+    legend_handles = []
+    if impact_buffers is not None and distances:
+        legend_handles.extend(_plot_impact_buffers(ax, impact_buffers, distances, buffer_colors, zorder=4))
+
+    # 4. Overlay data centers, if provided.
     if dc_dir:
         dc_path = dc_dir / f"data_centers_{area_name}.geojson"
         if dc_path.exists():
             dcs = gpd.read_file(dc_path)
+            if dcs.crs is None or gdf.crs is None:
+                raise ValueError("Data centers and Composite SEVI layer must have a CRS.")
+            if dcs.crs != gdf.crs:
+                dcs = dcs.to_crs(gdf.crs)
             dcs.plot(
                 ax=ax, 
                 color="blue", 
                 marker="^", 
                 markersize=100, 
-                label="Data Center", 
                 edgecolor="black",
                 zorder=5
             )
-            ax.legend(loc="upper right")
+            legend_handles.append(
+                Line2D(
+                    [0], [0], marker="^", color="w", markerfacecolor="blue",
+                    markeredgecolor="black", markersize=8, label="Data center",
+                )
+            )
         else:
             logger.warning("DC file not found, skipping overlay.")
+
+    if legend_handles:
+        ax.legend(handles=legend_handles, loc="upper right", fontsize=9)
 
     # 5. Final Formatting
     ax.set_title(title, fontsize=15)
     ax.set_axis_off()
 
-    # Save
-    plt.savefig(output_dir / f"composite_sevi_{area_name}.png", bbox_inches="tight", dpi=300)
-    plt.close()
+    save_path = output_path or output_dir / f"composite_sevi_{area_name}.png"
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(save_path, bbox_inches="tight", dpi=300)
+    plt.close(fig)
+    logger.info("Composite SEVI map saved to %s", save_path)
 
 
 ## Map with categories
