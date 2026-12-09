@@ -8,14 +8,24 @@ import pandas as pd
 from rich.console import Console
 from rich.table import Table
 
-from dc_impacts.c_overlays import LAND_USE_CLASS_COL
+from dc_impacts.c_overlays import (
+    GREENERY,
+    LAND_USE_CLASS_COL,
+    SECONDARY_AREAS,
+    THIRD_SPACES,
+)
 from dc_impacts.f_dc_buffers import validate_metric_crs
 
 logger = logging.getLogger(__name__)
 
 RESIDENTIAL = "Residential"
-SECONDARY_THIRD_SPACES = "Secondary Areas and Third Spaces"
 NOT_ASSESSED = "Not assessed"
+CATEGORY_PERCENT_COLUMNS = {
+    RESIDENTIAL: "residential_pct",
+    SECONDARY_AREAS: "secondary_areas_pct",
+    THIRD_SPACES: "third_spaces_pct",
+    GREENERY: "greenery_pct",
+}
 
 
 def calculate_buffer_land_use(
@@ -78,19 +88,23 @@ def calculate_buffer_land_use(
                     areas_by_category = area_data.groupby("category", dropna=False)["area_m2"].sum()
 
         land_use_area = float(areas_by_category.sum())
-        residential_area = float(areas_by_category.get(RESIDENTIAL, 0.0))
-        secondary_area = float(areas_by_category.get(SECONDARY_THIRD_SPACES, 0.0))
         analysis_area = float(analysis_geometry.area) if not analysis_geometry.is_empty else 0.0
         facility_name = buffer_row.get("facility_name", None)
-        total_dc_area = land_use_area
+        category_percentages = {
+            column: (
+                round(100 * float(areas_by_category.get(category, 0.0)) / land_use_area, 2)
+                if land_use_area
+                else None
+            )
+            for category, column in CATEGORY_PERCENT_COLUMNS.items()
+        }
 
         rows.append({
             "dc_id": buffer_row["dc_id"],
             "facility_name": facility_name,
             "status": buffer_row.get("status", None),
             "buffer_m": buffer_row["buffer_m"],
-            "residential_pct": round(100 * residential_area / total_dc_area, 2) if total_dc_area else None,
-            "secondary_third_spaces_pct": round(100 * secondary_area / total_dc_area, 2) if total_dc_area else None,
+            **category_percentages,
             "land_use_coverage_pct": round(100 * land_use_area / analysis_area, 2) if analysis_area else 0.0,
             "land_use_area_m2": round(land_use_area, 2),
             "noise_disruption": NOT_ASSESSED,
@@ -116,22 +130,19 @@ def print_buffer_land_use_table(summary: pd.DataFrame) -> None:
     table.add_column("Data center", max_width=22, no_wrap=True, overflow="crop")
     table.add_column("Buffer (m)", justify="right")
     table.add_column("Residential (%)", justify="right")
-    table.add_column("Secondary / third (%)", justify="right")
+    table.add_column("Secondary areas (%)", justify="right")
+    table.add_column("Third spaces (%)", justify="right")
+    table.add_column("Greenery (%)", justify="right")
 
     for _, row in summary.iterrows():
         name = row["facility_name"]
         if pd.isna(name) or not name:
             name = row["dc_id"]
-        table.add_row(
-            str(name),
-            str(row["buffer_m"]),
-            f'{row["residential_pct"]:.2f}' if pd.notna(row["residential_pct"]) else "N/A",
-            (
-                f'{row["secondary_third_spaces_pct"]:.2f}'
-                if pd.notna(row["secondary_third_spaces_pct"])
-                else "N/A"
-            ),
-        )
+        percentages = [
+            f'{row[column]:.2f}' if pd.notna(row[column]) else "N/A"
+            for column in CATEGORY_PERCENT_COLUMNS.values()
+        ]
+        table.add_row(str(name), str(row["buffer_m"]), *percentages)
 
     Console().print(table)
     Console().print(f"Noise, light, and heat fields: {NOT_ASSESSED}.")

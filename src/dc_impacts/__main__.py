@@ -14,7 +14,12 @@ from dc_impacts.a_preprocessing import (
     resolve_catchment,
 )
 from dc_impacts.b_sevi import calculate_local_indicators
-from dc_impacts.c_overlays import clean_overlays
+from dc_impacts.c_overlays import (
+    GREENERY,
+    SECONDARY_AREAS,
+    THIRD_SPACES,
+    clean_overlays,
+)
 from dc_impacts.d_apply_weights import apply_weights
 from dc_impacts.e_spatial_analysis import (
     calculate_eji_correlations,
@@ -56,7 +61,13 @@ DATA_CENTER_FILE = Path("Data_Center_Information") / "Data_Centers_Database.csv"
 LAND_USE_DEFAULT = "Rockland_Land_Use_2021"    # Rockland County Dept. of Planning, GIS Division (2021)
 LAND_USE_DEFAULT_AREA = "rockland_ny"          # study area the default land use file covers
 LAND_USE_COL = "LANDUSE"                       # land use category column (Rockland file)
-LAND_USE_FOCUS = ["Residential", "Secondary Areas and Third Spaces", "Industrial"]  # categories for the focus map
+LAND_USE_FOCUS = [
+    "Residential",
+    SECONDARY_AREAS,
+    THIRD_SPACES,
+    GREENERY,
+    "Industrial",
+]
 CONTEXT_DIR = "context"                        # folder in data/raw/; every vector file inside is processed
 
 # Pipeline settings
@@ -84,7 +95,10 @@ def main(
         LAND_USE_DEFAULT,
         "--land_use_file",
         "-lu",
-        help="Land use file or folder inside data/raw/ (or a full path). Folders are searched for .shp/.geojson/.gpkg.",
+        help=(
+            "Land use file or folder inside data/raw/ (or a full path). "
+            "Use 'none' to explicitly skip land-use processing."
+        ),
     ),
     buffer_distances_m: List[int] = typer.Option(
         [90, 150, 300],
@@ -176,21 +190,34 @@ def main(
         logger.info(f"Study area: {c['county']}, {c['state']} -> GEOID {c['geoid']}")
 
     # Land use: relative names are looked up in data/raw/, full paths used as given
-    land_use_path = Path(land_use_file)
-    if not land_use_path.is_absolute():
-        land_use_path = raw_dir / land_use_path
-    try:
-        land_use_path = find_vector_file(land_use_path)
-        logger.info(f"Land use file: {land_use_path.name}")
-    except FileNotFoundError as e:
-        logger.warning(f"{e} -> land use layer will be skipped.")
+    skip_land_use = land_use_file.strip().lower() == "none"
+    if skip_land_use:
         land_use_path = None
+        logger.info("No land-use source selected; skipping land-use processing.")
+    else:
+        land_use_path = Path(land_use_file)
+        if not land_use_path.is_absolute():
+            land_use_path = raw_dir / land_use_path
+        try:
+            land_use_path = find_vector_file(land_use_path)
+            logger.info(f"Land use file: {land_use_path.name}")
+        except FileNotFoundError as e:
+            logger.warning(f"{e} -> land use layer will be skipped.")
+            land_use_path = None
+            skip_land_use = True
 
-    # Determine if we should skip land use processing
-    skip_land_use = False
+    # Determine whether the selected dataset covers this study area.
     if land_use_file == LAND_USE_DEFAULT and area_name != LAND_USE_DEFAULT_AREA:
         logger.info(f"No specific land use file provided for {area_name}. Skipping land use processing.")
         skip_land_use = True
+
+    if skip_land_use:
+        for stale_output in (
+            overlays_dir / f"land_use_classified_{area_name}.geojson",
+            overlays_dir / f"land_use_summary_{area_name}.csv",
+            overlays_dir / f"buffer_land_use_summary_{area_name}.csv",
+        ):
+            stale_output.unlink(missing_ok=True)
 
 
     # Context layers (parks, lakes, streams, ...)
@@ -472,7 +499,7 @@ def main(
                 plot_land_use_categories(
                     land_use=lu_classified, boundary=boundary, tracts=gdf_local,
                     categories=LAND_USE_FOCUS,
-                    title=f"Residential, secondary areas/third spaces and industrial land use: {area_label}",
+                    title=f"Residential, secondary areas, third spaces, greenery and industrial land use: {area_label}",
                     output_path=land_use_viz_dir / f"land_use_focus_{area_name}.png",
                 )
                 if context_layers:

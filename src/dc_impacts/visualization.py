@@ -7,6 +7,8 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
+from dc_impacts.c_overlays import GREENERY, SECONDARY_AREAS, THIRD_SPACES
+
 # Setup logging
 logger = logging.getLogger(__name__)
 
@@ -20,10 +22,11 @@ MODULE_LABELS = {
 # Fixed colors -> each category looks the same on every map
 LAND_USE_COLORS = {
     "Residential": "#f2c14e",
-    "Secondary Areas and Third Spaces": "#e66101",   # orange
+    SECONDARY_AREAS: "#e66101",
+    THIRD_SPACES: "#1b9e77",
+    GREENERY: "#66a61e",
     "Industrial": "#7b3294",
     "Transportation": "#8c8c8c",
-    "Agriculture": "#a6d96a",
     "Other": "#e3e3e3",
     "Unclassified": "#ff00ff",
 }

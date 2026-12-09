@@ -120,6 +120,9 @@ def clean_data_centers(
 LAND_USE_COL = "LANDUSE"          # original category column (Rockland file)
 LAND_USE_CLASS_COL = "LU_CLASS"   # new column with the grouped category
 UNCLASSIFIED = "Unclassified"
+SECONDARY_AREAS = "Secondary Areas"
+THIRD_SPACES = "Third Spaces"
+GREENERY = "Greenery"
 
 # Grouped category -> original LANDUSE values (exact names from the Rockland 2021 land use file).
 # Matching ignores case, punctuation and extra spaces. Values not listed -> "Unclassified".
@@ -129,12 +132,15 @@ LAND_USE_CATEGORIES: Dict[str, List[str]] = {
         "Multi-Family Residential", "Multi-Family (Senior Housing)",
         "Mixed Use (Res. - Com.)",
     ],
-    "Secondary Areas and Third Spaces": [
-        "LocalPark - Open Space", "Private Recreation", "Public Park - Open Space",
-        "Regional Commercial", "Institutional", "Local Neighborhood", "Office",
+    SECONDARY_AREAS: ["Office", "Institutional"],
+    THIRD_SPACES: [
+        "LocalPark - Open Space",
+        "Private Recreation",
+        "Local Neighborhood",
+        "Regional Commercial",
         "General Bus. - Community Com.",
     ],
-    "Agriculture": ["Agricultural"],
+    GREENERY: ["Agricultural", "Public Park - Open Space"],
     "Transportation": ["Railroad", "Road - Commuter Parking"],
     "Industrial": ["Heavy Industrial", "Light Industrial - Warehouse", "Utilities"],
     "Other": ["Vacant", "Not Yet Classified", "Under Water"],

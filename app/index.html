@@ -1,0 +1,923 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Data Center Impacts</title>
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+      crossorigin=""
+    >
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        color: #17212b;
+        background: #f5f7f8;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+      }
+
+      aside {
+        z-index: 500;
+        padding: 22px;
+        overflow-y: auto;
+        background: #fff;
+        border-right: 1px solid #d5dce1;
+      }
+
+      h1 { margin: 0 0 8px; font-size: 1.4rem; }
+      h2 { margin: 24px 0 10px; font-size: 1rem; }
+      p { line-height: 1.45; }
+
+      dialog {
+        width: min(680px, calc(100vw - 32px));
+        max-height: 92vh;
+        overflow-y: auto;
+        padding: 22px;
+        border: 1px solid #c8d1d7;
+        border-radius: 8px;
+        color: inherit;
+        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+      }
+
+      dialog::backdrop { background: rgba(15, 26, 34, 0.56); }
+      .dialog-heading h2 { margin: 0; }
+      .dialog-intro { margin: 8px 0 18px; }
+      .dialog-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+
+      label {
+        display: block;
+        margin: 16px 0 6px;
+        font-weight: 650;
+      }
+
+      select, button {
+        width: 100%;
+        min-height: 42px;
+        padding: 8px 10px;
+        border: 1px solid #aeb9c1;
+        border-radius: 5px;
+        background: #fff;
+        color: inherit;
+        font: inherit;
+      }
+
+      input[type="file"] {
+        display: block;
+        width: 100%;
+        margin-top: 6px;
+        font: inherit;
+      }
+
+      button {
+        margin-top: 18px;
+        border-color: #125c78;
+        background: #125c78;
+        color: #fff;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      button:disabled { cursor: wait; opacity: 0.65; }
+
+      fieldset {
+        margin: 18px 0 0;
+        padding: 10px 12px;
+        border: 1px solid #c8d1d7;
+        border-radius: 5px;
+      }
+
+      legend { padding: 0 5px; font-weight: 700; }
+      .check-option { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+      .check-option input { width: 17px; height: 17px; }
+      #adjust-weights {
+        margin-top: 18px;
+        padding: 10px 12px;
+        border: 1px solid #c8d1d7;
+        border-radius: 5px;
+      }
+      #adjust-weights summary { font-weight: 700; cursor: pointer; }
+      .weight-control { display: grid; grid-template-columns: 1fr 90px; gap: 8px; align-items: center; margin-top: 8px; }
+      .weight-control label { margin: 0; font-weight: 500; }
+      .weight-control input, #k-neighbors {
+        width: 100%;
+        min-height: 36px;
+        padding: 6px 8px;
+        border: 1px solid #aeb9c1;
+        border-radius: 5px;
+        font: inherit;
+      }
+      #buffer-distances {
+        width: 100%;
+        min-height: 42px;
+        padding: 8px 10px;
+        border: 1px solid #aeb9c1;
+        border-radius: 5px;
+        font: inherit;
+      }
+
+      #status {
+        min-height: 48px;
+        margin-top: 14px;
+        padding: 10px;
+        border-radius: 5px;
+        background: #edf2f5;
+        white-space: pre-wrap;
+      }
+
+      #status[data-state="error"] { color: #8b1e1e; background: #fff0ef; }
+      #job-log { max-height: 150px; overflow: auto; font-size: 0.78rem; }
+      #site-details { font-size: 0.9rem; }
+      #site-details dl { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+      #site-details dt { font-weight: 650; }
+      #site-details dd { margin: 0; overflow-wrap: anywhere; }
+      #map { width: 100%; height: 100vh; min-height: 540px; }
+      .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
+      .dialog-actions button { width: auto; min-width: 130px; }
+      #cancel-dialog { border-color: #aeb9c1; background: #fff; color: inherit; }
+      #change-study-area { margin-top: 8px; }
+      #open-scenario-dialog { margin-top: 8px; }
+      #open-scenario-dialog:disabled { cursor: not-allowed; }
+      .scenario-button-help { margin: 6px 0 0; font-size: 0.85rem; }
+      .sidebar-placeholder {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border: 1px solid #c8d1d7;
+        border-radius: 5px;
+      }
+      .sidebar-placeholder summary { font-weight: 700; cursor: pointer; }
+      .scenario-note { font-size: 0.85rem; }
+      .upload-note { margin: 8px 0 0; font-size: 0.85rem; }
+      #run-simulation:disabled { cursor: not-allowed; }
+
+      .map-legend {
+        display: none;
+        max-height: 45vh;
+        overflow-y: auto;
+        padding: 9px 11px;
+        border: 1px solid #777;
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.96);
+        box-shadow: 0 1px 5px rgba(0, 0, 0, 0.3);
+        color: #111;
+        font-size: 12px;
+      }
+
+      .legend-heading { margin: 0 0 5px; font-weight: 700; }
+      .legend-row { display: flex; align-items: center; gap: 7px; margin-top: 4px; }
+      .swatch { width: 14px; height: 14px; border: 1px solid #777; flex: 0 0 14px; }
+
+      @media (max-width: 760px) {
+        body { grid-template-columns: 1fr; grid-template-rows: auto minmax(70vh, 1fr); }
+        aside { border-right: 0; border-bottom: 1px solid #d5dce1; }
+        #map { height: 75vh; min-height: 500px; }
+      }
+
+      @media (max-width: 540px) {
+        dialog { padding: 16px; }
+        .dialog-grid { grid-template-columns: 1fr; }
+        .dialog-actions { flex-direction: column-reverse; }
+        .dialog-actions button { width: 100%; }
+      }
+    </style>
+  </head>
+  <body>
+    <aside>
+      <h1>Data Center Impacts</h1>
+      <p id="study-area-summary">Choose a study area to begin.</p>
+      <button id="change-study-area" type="button" disabled>Change Study Area</button>
+      <button id="open-scenario-dialog" type="button" disabled aria-describedby="scenario-button-help">
+        Simulate Different Scenarios!
+      </button>
+      <p id="scenario-button-help" class="scenario-button-help">Select a data-center point to enable scenario options.</p>
+
+      <section id="site-details" aria-live="polite">
+        <h2>Selected data center</h2>
+        <p>Click a data-center point on the map to see its details.</p>
+      </section>
+      <div id="site-context-sections" hidden>
+        <details class="sidebar-placeholder">
+          <summary>Impacts</summary>
+          <p>Placeholder for expected changes in electricity rates, air quality, and wastewater.</p>
+        </details>
+        <details class="sidebar-placeholder">
+          <summary>Relevant Policy</summary>
+          <p>Placeholder for moratoriums and other relevant state legislation.</p>
+        </details>
+        <details class="sidebar-placeholder">
+          <summary>Community Advocacy</summary>
+          <p>Placeholder for community advocacy information and resources.</p>
+        </details>
+      </div>
+    </aside>
+    <main>
+      <div id="map" aria-label="Interactive map"></div>
+    </main>
+
+    <dialog id="analysis-dialog" aria-labelledby="dialog-title">
+      <div class="dialog-heading">
+        <h2 id="dialog-title">Choose study area and analysis settings</h2>
+      </div>
+      <p class="dialog-intro">Select the area and options for the analysis. You can change them later.</p>
+
+      <div class="dialog-grid">
+        <div>
+          <label for="state">State</label>
+          <select id="state" disabled>
+            <option>Loading areas…</option>
+          </select>
+        </div>
+        <div>
+          <label for="county">County</label>
+          <select id="county" disabled></select>
+        </div>
+        <div>
+          <label for="land-use-source">Land-use source</label>
+          <select id="land-use-source" disabled></select>
+        </div>
+      </div>
+      <fieldset>
+        <legend>Upload your land-use data (coming soon)</legend>
+        <label for="land-use-upload">Choose a file</label>
+        <input
+          id="land-use-upload"
+          type="file"
+          accept=".geojson,.json,.gpkg,.zip"
+          aria-describedby="land-use-upload-help"
+        >
+        <p id="land-use-upload-help" class="upload-note">
+          File selection is a placeholder. 
+        </p>
+      </fieldset>
+
+      <details id="adjust-weights">
+        <summary>Adjust weights</summary>
+        <fieldset>
+          <legend>Impact buffer distances (m)</legend>
+          <label for="buffer-distances">Enter up to five distances, separated by commas</label>
+          <input
+            id="buffer-distances"
+            type="text"
+            inputmode="text"
+            value="90, 150, 300"
+            aria-describedby="buffer-distances-help"
+          >
+          <p id="buffer-distances-help">Use positive whole numbers up to 10,000 m, such as 90, 150, 300.</p>
+        </fieldset>
+
+        <label for="contiguity">Spatial weights</label>
+        <select id="contiguity">
+          <option value="queen">Queen contiguity</option>
+          <option value="rook">Rook contiguity</option>
+          <option value="k_nearest">K nearest neighbors</option>
+        </select>
+
+        <div id="k-neighbors-control" hidden>
+          <label for="k-neighbors">Number of neighbors (K)</label>
+          <input id="k-neighbors" type="number" min="1" max="100" step="1" value="4">
+        </div>
+
+        <fieldset>
+          <legend>Composite SEVI weights</legend>
+          <div class="weight-control">
+            <label for="w-svm">Social vulnerability</label>
+            <input id="w-svm" type="number" min="0" max="1" step="0.05" value="0.25">
+          </div>
+          <div class="weight-control">
+            <label for="w-ebm">Environmental burden</label>
+            <input id="w-ebm" type="number" min="0" max="1" step="0.05" value="0.25">
+          </div>
+          <div class="weight-control">
+            <label for="w-cbm">Climate burden</label>
+            <input id="w-cbm" type="number" min="0" max="1" step="0.05" value="0.25">
+          </div>
+          <div class="weight-control">
+            <label for="w-hvm">Health vulnerability</label>
+            <input id="w-hvm" type="number" min="0" max="1" step="0.05" value="0.25">
+          </div>
+          <p>Weights are normalized by the analysis pipeline.</p>
+        </fieldset>
+      </details>
+
+      <div class="dialog-actions">
+        <button id="cancel-dialog" type="button" hidden>Cancel</button>
+        <button id="run-analysis" type="button" disabled>Run analysis</button>
+      </div>
+      <div id="status" role="status" aria-live="polite">Loading available counties…</div>
+      <details id="job-log" hidden>
+        <summary>Pipeline log</summary>
+        <pre id="log-lines"></pre>
+      </details>
+    </dialog>
+
+    <dialog id="scenario-dialog" aria-labelledby="scenario-dialog-title">
+      <div class="dialog-heading">
+        <h2 id="scenario-dialog-title">Simulate Different Scenarios!</h2>
+      </div>
+      <p class="dialog-intro">Choose a data-center scale (size rank) for a future scenario analysis.</p>
+
+      <label for="scenario-scale">Data-center scale (size rank)</label>
+      <select id="scenario-scale">
+        <option value="" selected disabled>Choose a scale</option>
+        <option>Small</option>
+        <option>Medium</option>
+        <option>Large</option>
+        <option>Hyperscale</option>
+        <option>Mega Campus</option>
+        <option>Unknown</option>
+      </select>
+      <p class="scenario-note">Scenario analysis is not implemented yet.</p>
+
+      <div class="dialog-actions">
+        <button id="cancel-scenario-dialog" type="button">Cancel</button>
+        <button id="run-simulation" type="button" disabled>Run analysis</button>
+      </div>
+    </dialog>
+
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+      crossorigin=""
+    ></script>
+    <script>
+      const riskColors = {
+        "Very Low Risk": "#B2DF87",
+        "Low-Moderate Risk": "#FEE08B",
+        "Moderate-High Risk": "#FB9A99",
+        "High Risk": "#D73027",
+      };
+      const lisaClusterColors = {
+        HH: "#d73027",
+        LL: "#4575b4",
+        HL: "#fee090",
+        LH: "#abd9e9",
+        NS: "#f7f7f7",
+      };
+      const lisaClusterLabels = {
+        HH: "High-High (hot spot)",
+        LL: "Low-Low (cold spot)",
+        HL: "High-Low",
+        LH: "Low-High",
+        NS: "Not significant",
+      };
+      const lisaLegendColors = {
+        "High-High (HH, hot spot)": lisaClusterColors.HH,
+        "Low-Low (LL, cold spot)": lisaClusterColors.LL,
+        "High-Low (HL)": lisaClusterColors.HL,
+        "Low-High (LH)": lisaClusterColors.LH,
+        "Not significant (NS)": lisaClusterColors.NS,
+      };
+      const landUseColors = {
+        "Residential": "#f2c14e",
+        "Secondary Areas": "#e66101",
+        "Third Spaces": "#1b9e77",
+        "Greenery": "#66a61e",
+        "Industrial": "#7b3294",
+        "Transportation": "#8c8c8c",
+        "Other": "#e3e3e3",
+        "Unclassified": "#ff00ff",
+      };
+      const bufferColors = ["#440154", "#21918c", "#fde725", "#e66101", "#d73027"];
+      const maxBufferDistances = 5;
+      const maxBufferDistanceMeters = 10000;
+      const stateSelect = document.getElementById("state");
+      const countySelect = document.getElementById("county");
+      const landUseSelect = document.getElementById("land-use-source");
+      const contiguitySelect = document.getElementById("contiguity");
+      const runButton = document.getElementById("run-analysis");
+      const analysisDialog = document.getElementById("analysis-dialog");
+      const scenarioDialog = document.getElementById("scenario-dialog");
+      const cancelDialogButton = document.getElementById("cancel-dialog");
+      const cancelScenarioDialogButton = document.getElementById("cancel-scenario-dialog");
+      const changeStudyAreaButton = document.getElementById("change-study-area");
+      const scenarioButton = document.getElementById("open-scenario-dialog");
+      const scenarioButtonHelp = document.getElementById("scenario-button-help");
+      const studyAreaSummary = document.getElementById("study-area-summary");
+      const statusBox = document.getElementById("status");
+      const detailsBox = document.getElementById("site-details");
+      const siteContextSections = document.getElementById("site-context-sections");
+      const jobLog = document.getElementById("job-log");
+      const logLines = document.getElementById("log-lines");
+      let hasResults = false;
+      let isJobRunning = false;
+      const map = L.map("map").setView([41.15, -74.05], 10);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      }).addTo(map);
+      map.createPane("landUsePane").style.zIndex = 450;
+      map.createPane("lisaPane").style.zIndex = 475;
+      map.createPane("impactBufferPane").style.zIndex = 625;
+      map.createPane("dataCenterPane").style.zIndex = 650;
+
+      const legend = L.control({ position: "bottomleft" });
+      legend.onAdd = () => {
+        const container = L.DomUtil.create("div", "map-legend");
+        container.id = "map-legend";
+        container.innerHTML =
+          '<div id="sevi-legend"></div><div id="lisa-legend"></div><div id="land-use-legend"></div>';
+        L.DomEvent.disableClickPropagation(container);
+        return container;
+      };
+      legend.addTo(map);
+      const overlayLayers = [];
+
+      function setStatus(message, state = "info") {
+        statusBox.textContent = message;
+        statusBox.dataset.state = state;
+      }
+
+      function escapedText(value) {
+        return String(value ?? "Not recorded")
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#39;");
+      }
+
+      function legendRows(title, colors, extraLabel = null) {
+        const rows = Object.entries(colors).map(([label, color]) =>
+          `<div class="legend-row"><span class="swatch" style="background:${color}"></span>${escapedText(label)}</div>`
+        );
+        if (extraLabel) {
+          rows.push(`<div class="legend-row"><span class="swatch" style="background:#bdbdbd"></span>${extraLabel}</div>`);
+        }
+        return `<div class="legend-heading">${title}</div>${rows.join("")}`;
+      }
+
+      function updateLegend() {
+        const seviLayer = overlayLayers.find((entry) => entry.name === "Composite SEVI (risk level)")?.layer;
+        const lisaLayer = overlayLayers.find((entry) => entry.name === "Composite LISA hotspots")?.layer;
+        const landUseLayer = overlayLayers.find((entry) => entry.name === "Land use context")?.layer;
+        const seviActive = Boolean(seviLayer && map.hasLayer(seviLayer));
+        const lisaActive = Boolean(lisaLayer && map.hasLayer(lisaLayer));
+        const landUseActive = Boolean(landUseLayer && map.hasLayer(landUseLayer));
+        const container = document.getElementById("map-legend");
+        document.getElementById("sevi-legend").innerHTML = seviActive
+          ? legendRows("Composite SEVI risk level", riskColors, "No data")
+          : "";
+        document.getElementById("lisa-legend").innerHTML = lisaActive
+          ? legendRows("Composite LISA clusters", lisaLegendColors)
+          : "";
+        document.getElementById("land-use-legend").innerHTML = landUseActive
+          ? legendRows("Land use context", landUseColors)
+          : "";
+        container.style.display = seviActive || lisaActive || landUseActive ? "block" : "none";
+      }
+
+      map.on("overlayadd overlayremove", updateLegend);
+      contiguitySelect.addEventListener("change", () => {
+        document.getElementById("k-neighbors-control").hidden =
+          contiguitySelect.value !== "k_nearest";
+      });
+
+      function populateSelect(select, values) {
+        select.replaceChildren(...values.map((value) => {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = value;
+          return option;
+        }));
+      }
+
+      let areas = [];
+
+      function updateCountyOptions() {
+        const counties = [...new Set(
+          areas.filter((area) => area.state === stateSelect.value).map((area) => area.county)
+        )].sort();
+        populateSelect(countySelect, counties);
+        countySelect.disabled = counties.length === 0;
+        runButton.disabled = counties.length === 0 || isJobRunning;
+      }
+
+      async function loadAreas() {
+        try {
+          const [areaResponse, landUseResponse] = await Promise.all([
+            fetch("/api/areas"),
+            fetch("/api/land-use-sources"),
+          ]);
+          const [areaPayload, landUsePayload] = await Promise.all([
+            areaResponse.json(),
+            landUseResponse.json(),
+          ]);
+          if (!areaResponse.ok) throw new Error(areaPayload.detail || "Could not load available counties.");
+          if (!landUseResponse.ok) throw new Error(landUsePayload.detail || "Could not load land-use sources.");
+          areas = areaPayload.areas;
+          const states = [...new Set(areas.map((area) => area.state))].sort();
+          if (!states.length) throw new Error("The EJI dataset contains no available counties.");
+          populateSelect(landUseSelect, landUsePayload.sources.map((source) => source.value));
+          [...landUseSelect.options].forEach((option, index) => {
+            option.textContent = landUsePayload.sources[index].label;
+          });
+          landUseSelect.disabled = false;
+          populateSelect(stateSelect, states);
+          const newYork = states.find((state) => state.toLowerCase() === "new york");
+          stateSelect.value = newYork || states[0];
+          stateSelect.disabled = false;
+          updateCountyOptions();
+          const rockland = areas.find(
+            (area) => area.state === stateSelect.value
+              && area.county.toLowerCase() === "rockland county"
+          );
+          if (rockland) countySelect.value = rockland.county;
+          changeStudyAreaButton.disabled = false;
+          setStatus("Select the study area and options, then run the analysis.");
+        } catch (error) {
+          setStatus(error.message, "error");
+        }
+      }
+
+      stateSelect.addEventListener("change", updateCountyOptions);
+      changeStudyAreaButton.addEventListener("click", () => {
+        document.getElementById("dialog-title").textContent =
+          "Change study area or analysis settings";
+        cancelDialogButton.hidden = !hasResults;
+        document.getElementById("adjust-weights").open = false;
+        setStatus("Update the options and run the analysis again.");
+        analysisDialog.showModal();
+      });
+      cancelDialogButton.addEventListener("click", () => analysisDialog.close());
+      scenarioButton.addEventListener("click", () => scenarioDialog.showModal());
+      cancelScenarioDialogButton.addEventListener("click", () => scenarioDialog.close());
+      analysisDialog.addEventListener("cancel", (event) => {
+        if (!hasResults || isJobRunning) event.preventDefault();
+      });
+
+      function clearMapOverlays() {
+        overlayLayers.forEach(({ layer }) => map.removeLayer(layer));
+        overlayLayers.length = 0;
+        if (map.layerControl) map.layerControl.remove();
+        map.layerControl = L.control.layers(null, {}, { collapsed: false }).addTo(map);
+        updateLegend();
+      }
+
+      function addOverlay(layer, name, visible = true) {
+        layer.addTo(map);
+        overlayLayers.push({ layer, name });
+        map.layerControl.addOverlay(layer, name);
+        if (!visible) map.removeLayer(layer);
+      }
+
+      function bindTextTooltip(layer, text) {
+        const node = document.createElement("span");
+        node.textContent = text;
+        layer.bindTooltip(node);
+      }
+
+      function renderDetails(properties, summaryRows, largestInputBuffer = null) {
+        const fields = [
+          ["Capacity (MW)", "mw"],
+          ["Status", "status"],
+          ["Size rank", "sizerank"],
+          ["Facility size (sq ft)", "facility_size_sqft"],
+          ["Property size (acres)", "property_size_acres"],
+          ["Number of buildings", "number_of_buildings"],
+          ["Number of generators", "number_of_generators"],
+          ["Power source", "power_source"],
+          ["Cooling source", "cooling_source"],
+          ["Cooling type", "cooling_type"],
+        ];
+        const details = fields
+          .filter(([, key]) => {
+            const value = properties[key];
+            const normalizedValue = String(value ?? "").trim().toLowerCase();
+            return normalizedValue !== "" && normalizedValue !== "not recorded";
+          })
+          .map(([label, key]) =>
+            `<dt>${label}</dt><dd>${escapedText(properties[key])}</dd>`
+          );
+        scenarioButton.disabled = false;
+        scenarioButtonHelp.hidden = true;
+        siteContextSections.hidden = false;
+        const centerSummaries = (summaryRows || []).filter((row) =>
+          String(row.dc_id) === String(properties.dc_id)
+        );
+        const centerBufferDistances = centerSummaries
+          .map((row) => Number(row.buffer_m))
+          .filter((distance) => Number.isSafeInteger(distance) && distance > 0);
+        const bufferDistance = Number.isSafeInteger(largestInputBuffer) && largestInputBuffer > 0
+          ? largestInputBuffer
+          : centerBufferDistances.length
+            ? Math.max(...centerBufferDistances)
+            : null;
+        const summary = centerSummaries.find((row) =>
+          bufferDistance !== null && Number(row.buffer_m) === bufferDistance
+        );
+        detailsBox.replaceChildren();
+        const heading = document.createElement("h2");
+        heading.textContent = "Selected data center";
+        detailsBox.append(heading);
+        const name = document.createElement("p");
+        name.textContent = properties.facility_name || "Unnamed data center";
+        detailsBox.append(name);
+        if (details.length) {
+          const list = document.createElement("dl");
+          list.innerHTML = details.join("");
+          detailsBox.append(list);
+        }
+        const landHeading = document.createElement("h2");
+        landHeading.textContent = bufferDistance === null
+          ? "Land use within the largest buffer"
+          : `Land use within ${bufferDistance} m`;
+        detailsBox.append(landHeading);
+        if (!summary) {
+          const landInfo = document.createElement("p");
+          landInfo.textContent = "Land-use data is unavailable for this buffer.";
+          detailsBox.append(landInfo);
+          return;
+        }
+
+        const categoryFields = [
+          ["Residential", "residential_pct"],
+          ["Secondary areas", "secondary_areas_pct"],
+          ["Third spaces", "third_spaces_pct"],
+        ];
+        const categoryDetails = document.createElement("dl");
+        categoryFields.forEach(([label, key]) => {
+          const term = document.createElement("dt");
+          term.textContent = label;
+          const definition = document.createElement("dd");
+          const value = summary[key];
+          const percentage = Number(value);
+          definition.textContent = value == null || value === "" || !Number.isFinite(percentage)
+            ? "N/A"
+            : `${percentage.toFixed(2)}%`;
+          categoryDetails.append(term, definition);
+        });
+        detailsBox.append(categoryDetails);
+
+        const coverage = Number(summary.land_use_coverage_pct);
+        const coverageNote = document.createElement("p");
+        coverageNote.textContent = Number.isFinite(coverage)
+          ? `Mapped land-use coverage: ${coverage.toFixed(2)}% of the buffer. Category shares are of mapped land-use area.`
+          : "Category shares are of mapped land-use area.";
+        detailsBox.append(coverageNote);
+      }
+
+      function renderResult(result) {
+        clearMapOverlays();
+        const sevi = result.layers.sevi;
+        const seviLayer = L.geoJSON(sevi, {
+          style: (feature) => ({
+            color: "#555",
+            weight: 0.5,
+            fillOpacity: 0.62,
+            fillColor: riskColors[feature.properties.risk_level] || "#bdbdbd",
+          }),
+          onEachFeature: (feature, layer) => {
+            const props = feature.properties;
+            bindTextTooltip(
+              layer,
+              `Tract ${props.GEOID ?? "unknown"} · ${props.risk_level ?? "No data"} · SEVI ${props.composite_sevi ?? "N/A"}`
+            );
+          },
+        });
+        addOverlay(seviLayer, "Composite SEVI (risk level)");
+        const bufferDistances = [
+          ...(result.layers.impact_buffers?.features || []).map(
+            (feature) => Number(feature.properties.buffer_m)
+          ),
+          ...(result.buffer_land_use_summary || []).map((row) => Number(row.buffer_m)),
+        ].filter((distance) => Number.isSafeInteger(distance) && distance > 0);
+        const largestInputBuffer = bufferDistances.length
+          ? bufferDistances.reduce((largest, distance) => Math.max(largest, distance), 0)
+          : null;
+
+        const compositeLisa = result.layers.composite_lisa;
+        if (compositeLisa?.features?.length) {
+          const lisaLayer = L.geoJSON(compositeLisa, {
+            pane: "lisaPane",
+            style: (feature) => ({
+              color: "#808080",
+              weight: 0.6,
+              fillOpacity: 0.68,
+              fillColor: lisaClusterColors[feature.properties.lisa_cluster] || "#f7f7f7",
+            }),
+            onEachFeature: (feature, layer) => {
+              const props = feature.properties;
+              const cluster = lisaClusterLabels[props.lisa_cluster]
+                || String(props.lisa_cluster ?? "Unknown cluster");
+              bindTextTooltip(layer, `Tract ${props.GEOID ?? "unknown"} · ${cluster}`);
+            },
+          });
+          addOverlay(lisaLayer, "Composite LISA hotspots", false);
+        }
+
+        const centers = result.layers.data_centers;
+        if (centers?.features?.length) {
+          const centerLayer = L.geoJSON(centers, {
+            pane: "dataCenterPane",
+            pointToLayer: (_, latlng) => L.circleMarker(latlng, {
+              radius: 6,
+              color: "#7f0000",
+              weight: 1,
+              fillColor: "#d7301f",
+              fillOpacity: 0.95,
+              pane: "dataCenterPane",
+            }),
+            onEachFeature: (feature, layer) => {
+              const props = feature.properties;
+              bindTextTooltip(layer, `${props.facility_name || "Data center"} [ID: ${props.dc_id}]`);
+              layer.on("click", () => renderDetails(
+                props,
+                result.buffer_land_use_summary,
+                largestInputBuffer
+              ));
+            },
+          });
+          addOverlay(centerLayer, "Data-center locations");
+        }
+
+        const buffers = result.layers.impact_buffers;
+        if (buffers?.features?.length) {
+          const distances = [...new Set(
+            buffers.features.map((feature) => Number(feature.properties.buffer_m))
+          )].sort((a, b) => a - b);
+          distances.forEach((distance, index) => {
+            const color = bufferColors[index % bufferColors.length];
+            const distanceLayer = L.geoJSON({
+              type: "FeatureCollection",
+              features: buffers.features.filter(
+                (feature) => Number(feature.properties.buffer_m) === distance
+              ),
+            }, {
+              pane: "impactBufferPane",
+              style: { color, weight: 2, fillColor: color, fillOpacity: 0.08 },
+              onEachFeature: (feature, layer) => {
+                const props = feature.properties;
+                bindTextTooltip(
+                  layer,
+                  `${props.facility_name || "Data center"} · ${distance} m buffer`
+                );
+              },
+            });
+            addOverlay(distanceLayer, `${distance} m impact buffers`);
+          });
+        }
+
+        const landUse = result.layers.land_use;
+        if (landUse?.features?.length) {
+          const landUseLayer = L.geoJSON(landUse, {
+            pane: "landUsePane",
+            style: (feature) => ({
+              color: "#666",
+              weight: 0.4,
+              fillOpacity: 0.55,
+              fillColor: landUseColors[feature.properties.LU_CLASS] || "#bdbdbd",
+            }),
+            onEachFeature: (feature, layer) => {
+              bindTextTooltip(layer, `Land-use category: ${feature.properties.LU_CLASS}`);
+            },
+          });
+          addOverlay(landUseLayer, "Land use context", false);
+        }
+
+        const bounds = seviLayer.getBounds();
+        if (bounds.isValid()) map.fitBounds(bounds, { padding: [20, 20] });
+        updateLegend();
+        detailsBox.innerHTML = "<h2>Selected data center</h2><p>Click a data-center point on the map to see its details.</p>";
+        siteContextSections.hidden = true;
+        scenarioButton.disabled = true;
+        scenarioButtonHelp.hidden = false;
+        studyAreaSummary.textContent = `${result.area.county}, ${result.area.state}`;
+        hasResults = true;
+      }
+
+      function setAnalysisRunning(running) {
+        isJobRunning = running;
+        runButton.disabled = running || countySelect.disabled;
+        changeStudyAreaButton.disabled = running || areas.length === 0;
+        cancelDialogButton.disabled = running;
+        [
+          stateSelect,
+          countySelect,
+          landUseSelect,
+          contiguitySelect,
+          document.getElementById("land-use-upload"),
+          document.getElementById("buffer-distances"),
+          document.getElementById("k-neighbors"),
+          ...document.querySelectorAll(".weight-control input"),
+        ].forEach((control) => {
+          control.disabled = running;
+        });
+      }
+
+      function parseBufferDistances() {
+        const raw = document.getElementById("buffer-distances").value.trim();
+        if (!raw) {
+          throw new Error("Enter at least one buffer distance.");
+        }
+
+        const values = raw.split(",").map((value) => value.trim());
+        if (values.length > maxBufferDistances) {
+          throw new Error(`Enter no more than ${maxBufferDistances} buffer distances.`);
+        }
+        if (values.some((value) => !/^\d+$/.test(value))) {
+          throw new Error("Enter whole-number buffer distances separated by commas.");
+        }
+
+        const distances = values.map(Number);
+        if (distances.some((distance) => !Number.isSafeInteger(distance) || distance <= 0)) {
+          throw new Error("Buffer distances must be positive whole numbers.");
+        }
+        if (distances.some((distance) => distance > maxBufferDistanceMeters)) {
+          throw new Error(`Buffer distances cannot exceed ${maxBufferDistanceMeters.toLocaleString()} m.`);
+        }
+        if (new Set(distances).size !== distances.length) {
+          throw new Error("Buffer distances must be unique.");
+        }
+        return distances;
+      }
+
+      async function pollJob(jobId) {
+        const response = await fetch(`/api/analysis/${encodeURIComponent(jobId)}`);
+        const job = await response.json();
+        if (!response.ok) throw new Error(job.detail || "Could not read analysis status.");
+        if (job.logs?.length) {
+          jobLog.hidden = false;
+          logLines.textContent = job.logs.join("\n");
+          jobLog.open = true;
+        }
+        setStatus(job.message || `Analysis ${job.status}.`);
+        if (job.status === "queued" || job.status === "running") {
+          window.setTimeout(() => pollJob(jobId).catch((error) => {
+            setStatus(error.message, "error");
+            runButton.disabled = false;
+          }), 1500);
+          return;
+        }
+        if (job.status === "failed") throw new Error(job.message || "The analysis failed.");
+
+        const resultResponse = await fetch(`/api/analysis/${encodeURIComponent(jobId)}/result`);
+        const result = await resultResponse.json();
+        if (!resultResponse.ok) throw new Error(result.detail || "Could not load analysis results.");
+        renderResult(result);
+        setStatus(`Analysis complete for ${result.area.county}, ${result.area.state}.`);
+        analysisDialog.close();
+      }
+
+      runButton.addEventListener("click", async () => {
+        let bufferDistances;
+        try {
+          bufferDistances = parseBufferDistances();
+        } catch (error) {
+          setStatus(error.message, "error");
+          return;
+        }
+        const weights = {
+          w_svm: Number(document.getElementById("w-svm").value),
+          w_ebm: Number(document.getElementById("w-ebm").value),
+          w_cbm: Number(document.getElementById("w-cbm").value),
+          w_hvm: Number(document.getElementById("w-hvm").value),
+        };
+        if (Object.values(weights).some((weight) => !Number.isFinite(weight) || weight < 0 || weight > 1)
+            || Object.values(weights).every((weight) => weight === 0)) {
+          setStatus("Enter weights from 0 to 1, with at least one weight above zero.", "error");
+          return;
+        }
+        setAnalysisRunning(true);
+        jobLog.hidden = true;
+        logLines.textContent = "";
+        setStatus("Submitting analysis…");
+        try {
+          const response = await fetch("/api/analysis", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              state: stateSelect.value,
+              county: countySelect.value,
+              land_use_source: landUseSelect.value,
+              buffer_distances_m: bufferDistances,
+              contiguity: contiguitySelect.value,
+              k_neighbors: Number(document.getElementById("k-neighbors").value),
+              ...weights,
+            }),
+          });
+          const job = await response.json();
+          if (!response.ok) throw new Error(job.detail || "Could not start the analysis.");
+          setStatus(job.message || "Analysis queued.");
+          await pollJob(job.job_id);
+        } catch (error) {
+          setStatus(error.message, "error");
+        } finally {
+          setAnalysisRunning(false);
+        }
+      });
+
+      analysisDialog.showModal();
+      loadAreas();
+    </script>
+  </body>
+</html>
